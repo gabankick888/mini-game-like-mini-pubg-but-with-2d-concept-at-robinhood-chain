@@ -1,0 +1,123 @@
+
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+contract MiniBattleRoyale {
+
+    address public owner;
+    uint256 public entryFee = 0.001 ether;
+    uint256 public matchCounter;
+
+    struct Match {
+        uint256 id;
+        uint256 prizePool;
+        uint256 players;
+        bool started;
+        bool finished;
+        address winner;
+    }
+
+    mapping(uint256 => Match) public matches;
+    mapping(uint256 => mapping(address => bool)) public joined;
+    mapping(uint256 => mapping(address => bool)) public eliminated;
+
+    event MatchCreated(uint256 matchId);
+    event PlayerJoined(uint256 matchId, address player);
+    event MatchStarted(uint256 matchId);
+    event PlayerEliminated(uint256 matchId, address player);
+    event MatchFinished(uint256 matchId, address winner, uint256 reward);
+
+    modifier onlyOwner() {
+        require(msg.sender == owner, "Not owner");
+        _;
+    }
+
+    constructor() {
+        owner = msg.sender;
+    }
+
+    function createMatch() external onlyOwner {
+        matchCounter++;
+
+        matches[matchCounter] = Match({
+            id: matchCounter,
+            prizePool: 0,
+            players: 0,
+            started: false,
+            finished: false,
+            winner: address(0)
+        });
+
+        emit MatchCreated(matchCounter);
+    }
+
+    function joinMatch(uint256 matchId) external payable {
+        Match storage m = matches[matchId];
+
+        require(m.id != 0, "Match not found");
+        require(!m.started, "Match already started");
+        require(!m.finished, "Match finished");
+        require(!joined[matchId][msg.sender], "Already joined");
+        require(msg.value == entryFee, "Incorrect entry fee");
+
+        joined[matchId][msg.sender] = true;
+        m.players++;
+        m.prizePool += msg.value;
+
+        emit PlayerJoined(matchId, msg.sender);
+    }
+
+    function startMatch(uint256 matchId) external onlyOwner {
+        Match storage m = matches[matchId];
+
+        require(m.players >= 2, "Not enough players");
+        require(!m.started, "Already started");
+
+        m.started = true;
+
+        emit MatchStarted(matchId);
+    }
+
+    function eliminatePlayer(
+        uint256 matchId,
+        address player
+    ) external onlyOwner {
+        Match storage m = matches[matchId];
+
+        require(m.started && !m.finished, "Invalid match");
+        require(joined[matchId][player], "Player not joined");
+        require(!eliminated[matchId][player], "Already eliminated");
+
+        eliminated[matchId][player] = true;
+        m.players--;
+
+        emit PlayerEliminated(matchId, player);
+    }
+
+    function finishMatch(
+        uint256 matchId,
+        address winner
+    ) external onlyOwner {
+        Match storage m = matches[matchId];
+
+        require(m.started && !m.finished, "Invalid match");
+        require(m.players == 1, "Battle not finished");
+        require(joined[matchId][winner], "Invalid winner");
+        require(!eliminated[matchId][winner], "Winner eliminated");
+
+        m.finished = true;
+        m.winner = winner;
+
+        uint256 reward = m.prizePool;
+        m.prizePool = 0;
+
+        (bool success, ) = payable(winner).call{value: reward}("");
+        require(success, "Reward transfer failed");
+
+        emit MatchFinished(matchId, winner, reward);
+    }
+
+    function setEntryFee(uint256 newFee) external onlyOwner {
+        entryFee = newFee;
+    }
+}
